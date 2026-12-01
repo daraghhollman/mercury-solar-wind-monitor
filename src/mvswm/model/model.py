@@ -26,17 +26,19 @@ class SolarWindModel:
     kernel: Kernel
     optimiser: Optimizer
     time_scaler: TimeScaler  # Store scaler on model for later inverse transforms
+    sparce: bool
     seed: int
 
     @classmethod
     def build(
         cls,
         times: NDArray[np.datetime64],
-        distances: NDArray[np.float64],
         output: NDArray[Any],
         time_scaler: TimeScaler,
         kernel: Kernel,
-        n_inducing_points: int,
+        distances: NDArray[np.float64] | None = None,
+        sparce: bool = False,
+        n_inducing_points: int = 100,
         seed: int = 0,
     ) -> SolarWindModel:
         """
@@ -51,20 +53,34 @@ class SolarWindModel:
         # small numerical values to aid in computation times. For this, we scale the
         # time between 0 and 1.
         t = time_scaler.time_to_numeric(times)
-        d = distances
-        X = np.hstack([t, d])
+
+        if distances is not None: 
+            d = distances
+            X = np.hstack([t, d])
+
+        else:
+            X = t
+
         Y = output
 
-        rng = np.random.default_rng(seed)
-        inducing_indices = rng.choice(len(X), size=n_inducing_points, replace=False)
-        inducing_points = X[inducing_indices]
+        if sparce:
+            rng = np.random.default_rng(seed)
+            inducing_indices = rng.choice(len(X), size=n_inducing_points, replace=False)
+            inducing_points = X[inducing_indices]
 
-        gpmodel = SGPR(
-            (X, Y),
-            kernel=kernel,
-            mean_function=gpflow.mean_functions.Constant(np.mean(output)),
-            inducing_variable=inducing_points,
-        )
+            gpmodel = SGPR(
+                (X, Y),
+                kernel=kernel,
+                mean_function=gpflow.mean_functions.Constant(np.mean(output)),
+                inducing_variable=inducing_points,
+            )
+
+        else:
+            gpmodel = GPR(
+                (X, Y),
+                kernel=kernel,
+                mean_function=gpflow.mean_functions.Constant(np.mean(output)),
+            )
 
         opt = Scipy()
 
@@ -74,6 +90,7 @@ class SolarWindModel:
             kernel=kernel,
             optimiser=opt,
             time_scaler=time_scaler,
+            sparce=sparce,
             seed=seed,
         )
 

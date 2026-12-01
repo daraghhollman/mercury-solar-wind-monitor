@@ -20,7 +20,7 @@ from sunpy.coordinates import (
 )
 from sunpy.time import TimeRange
 
-SHOW = False
+SHOW = True
 
 FIGURE_OUTPUT_PATH = Path(__file__).parents[3] / "figures" / "synodic-solar-rotation-longest.gif"
 
@@ -153,7 +153,7 @@ def main() -> None:
             synodic_period = FRAME_TIME_STEP.to_value(u.day) * (_seen_crossings[1] - _seen_crossings[0])
             period_text.set_text(f"ΔT = {synodic_period:0.1f} days")
 
-        return mercury_trail, mercury_point, const_longitude_line, title, crossing_dots, period_text
+        return mercury_trail, mercury_point, const_longitude_line, crossing_dots, period_text
 
     anim = FuncAnimation(
         fig,

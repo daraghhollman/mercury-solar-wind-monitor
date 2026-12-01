@@ -55,6 +55,23 @@ def filter_messenger_mag(
         .filter(pl.col("Start Time") < pl.col("End Time"))
     )
 
+    # Assume solar wind observations before the first crossing
+    first_crossing = messenger_crossings.sort("UTC").row(0, named=True)
+
+    if first_crossing["Label"] == "BS_IN":
+        dtype = solar_wind_intervals.schema["Start Time"]
+        data_start = data["UTC"].min()
+        leading_end = first_crossing["UTC"] - buffer
+
+        if data_start is not None and data_start < leading_end:
+            leading = pl.DataFrame(
+                {"Start Time": [data_start], "End Time": [leading_end]},
+                schema={"Start Time": dtype, "End Time": dtype},
+            )
+            solar_wind_intervals = pl.concat([leading, solar_wind_intervals])
+
+    solar_wind_intervals = solar_wind_intervals.sort("Start Time")
+
     filtered_data = (
         data.with_columns(pl.col("UTC").dt.cast_time_unit("us"))
         .sort("UTC")
