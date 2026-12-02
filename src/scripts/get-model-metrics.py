@@ -2,16 +2,18 @@
 Get metrics from test-training-model.py
 """
 
-from mvswm.utils.colours import BLACK, RED, GREEN, BLUE
 import sys
 from collections import defaultdict
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
+from scipy.stats import mannwhitneyu, wasserstein_distance
 from sklearn.metrics import r2_score, root_mean_squared_error
-import matplotlib.pyplot as plt
 from xarray import Dataset
+
+from mvswm.utils.colours import BLACK, BLUE, GREEN, RED
 
 COMPONENTS: tuple[str, ...] = ("|B|", "Br", "Bt", "Bn")
 
@@ -85,7 +87,9 @@ def main() -> None:
             li_anchors = xr.concat([points_before, points_after], dim="UTC Train")
 
             interval_times = test_times[start_index : end_index + 1]
-            _li_subset = li_anchors.interp({"UTC Train": interval_times}, method="linear")
+            _li_subset = li_anchors.interp(
+                {"UTC Train": interval_times}, method="linear"
+            )
             _li_subset = _li_subset.rename({"UTC Train": "UTC Test"})
 
             _li_subset = _li_subset.rename(dict(zip(train_data_vars, li_vars)))
@@ -129,7 +133,6 @@ def main() -> None:
                     r2_score(subset[f"{c} [nT] Test"], subset[f"{c} [nT] LI"])
                 )
 
-
                 #######################
                 # Difference of means #
                 #######################
@@ -157,35 +160,86 @@ def main() -> None:
 
     metrics = ["RMSE", "R2", "ME"]
     metric_bin_edges: tuple[list[float], ...] = (
-        np.arange(0, 1 + 0.05, 0.05).tolist(), # RMSE
-        np.arange(-1, 1 + 0.1, 0.1).tolist(), # R2
-        np.arange(0, 1 + 0.05, 0.05).tolist(), # ME
+        np.arange(0, 1 + 0.05, 0.05).tolist(),  # RMSE
+        np.arange(-1, 1 + 0.1, 0.1).tolist(),  # R2
+        np.arange(0, 1 + 0.05, 0.05).tolist(),  # ME
     )
 
-    fig, axes = plt.subplots(len(metrics), 2)
+    fig, axes = plt.subplots(len(metrics), 3, layout="constrained")
 
     for i in range(len(metrics)):
 
-        hist_params = {
-            "histtype": "step",
-            "lw": 3,
-            "bins": metric_bin_edges[i]
-        }
+        for j, c in enumerate(COMPONENTS):
+            hist_params = {
+                "histtype": "step",
+                "lw": 3,
+                "color": COLOURS[c],
+                "label": c,
+                "zorder": 5 - j,
+            }
 
-        for c in COMPONENTS:
-            axes[i, 0].hist(dataset_metrics[f"{metrics[i]}(Model {c})"], label=c, color=COLOURS[c], **hist_params)
-            axes[i, 1].hist(dataset_metrics[f"{metrics[i]}(LI {c})"], label=c, color=COLOURS[c], **hist_params)
+            a = dataset_metrics[f"{metrics[i]}(Model {c})"]
+            b = dataset_metrics[f"{metrics[i]}(LI {c})"]
+            model_hist, *_ = axes[i, 0].hist(a, bins=metric_bin_edges[i], **hist_params)
+            li_hist, *_ = axes[i, 1].hist(b, bins=metric_bin_edges[i], **hist_params)
+
+            u, p = mannwhitneyu(a, b, alternative="two-sided")
+            auc = u / (len(a) * len(b))
+            separation = 2 * auc - 1  # Shift to symmetric
+
+            # Bootstrap with replacement to get confidence interval
+            rng = np.random.default_rng(0)
+            bootstrapped_auc = np.array(
+                [
+                    mannwhitneyu(rng.choice(a, len(a)), rng.choice(b, len(b))).statistic
+                    / (len(a) * len(b))
+                    for _ in range(1000)
+                ]
+            )  # n_bootstraps
+
+            bootstrapped_separations = 2 * bootstrapped_auc - 1
+
+            # 95%
+            ci = np.percentile(bootstrapped_separations, [5, 95])
+
+            # print(separation, ci, p)
+
+            axes[i, 2].hist(
+                bootstrapped_separations, bins=np.linspace(-1, 1, 50), **hist_params
+            )
 
         axes[i, 0].set_xlabel(metrics[i])
         axes[i, 1].set_xlabel(metrics[i])
 
-    [ax.set_ylabel("N Artificial Gaps") for ax in axes[:, 0]]
+        axes[i, 2].axvline(0, color="grey", ls="dotted", lw=3, zorder=10)
 
-    axes[0, 0].set_title("Model")
-    axes[0, 1].set_title("Baseline")
+    [ax.set_ylabel("N Artificial Gaps") for ax in axes[:, 0]]
+    [ax.set_ylabel("N Bootstraps") for ax in axes[:, 2]]
+
+    axes[0, 0].set_title("Model (a)")
+    axes[0, 1].set_title("Baseline (b)")
+    axes[0, 2].set_title("Separation")
+
+    axes[0, 2].text(
+        0.95,
+        0.5,
+        "Positive values\n(a) more likely greater than (b)",
+        va="center",
+        ha="right",
+        rotation=90,
+        transform=axes[0, 2].transAxes,
+    )
+    axes[0, 2].text(
+        0.05,
+        0.5,
+        "Negative values\n(a) more likely less than (b)",
+        va="center",
+        ha="left",
+        rotation=90,
+        transform=axes[0, 2].transAxes,
+    )
 
     axes[0, 1].legend()
-
 
     plt.show()
 
