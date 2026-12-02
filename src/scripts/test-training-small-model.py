@@ -103,8 +103,6 @@ def main() -> None:
         desc="Fitting models",
         unit="model",
     ):
-        if i == 2:
-            break
 
         X_train_chunk = X_train[this_chunk]
 
