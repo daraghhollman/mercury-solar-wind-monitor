@@ -11,6 +11,7 @@ from .icme import get_icmes
 from .mag import MAG_LOADERS
 from .solar_cycle import get_solar_cycle_phase
 from .spacecraft import Spacecraft
+from .scaling import hanneson2020
 
 __all__ = [
     "Spacecraft",

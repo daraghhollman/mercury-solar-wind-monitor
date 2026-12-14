@@ -6,14 +6,13 @@ We isolate only data from August 2007 and onwards to look at times in
 near-Mercury heliocentric distances.
 """
 
-from mvswm.data import filter_messenger_mag
 import datetime as dt
 from pathlib import Path
 
 import astropy.units as u
 import matplotlib.pyplot as plt
-import polars as pl
 import numpy as np
+import polars as pl
 import requests
 import spiceypy as spice
 from astropy.coordinates import CartesianRepresentation, SkyCoord
@@ -26,9 +25,11 @@ from matplotlib.ticker import MultipleLocator
 from sunpy.coordinates.frames import HeliographicStonyhurst
 from sunpy.time import TimeRange
 
+from mvswm.data import filter_messenger_mag, hanneson2020
+
 INDEX_CACHE_FILE = Path(__file__).parents[2] / ".cruise-index.cache"
 ICME_CACHE_FILE = Path(__file__).parents[2] / ".icme.cache"
-FULL_TIME_RANGE = TimeRange("2011-04-01", "2015-03-30")
+FULL_TIME_RANGE = TimeRange("2011-04-01", "2015-03-01")
 
 # It still makes sense to visualise these data on the scale of one orbit
 PANEL_LENGTH = dt.timedelta(days=32)
@@ -66,7 +67,21 @@ def main():
         data = parse_messenger_mag(messenger.fetch(), data_time_range)
         data = add_field_magnitude(data)
 
-        data_df = filter_messenger_mag(pl.from_pandas(data.to_pandas()), buffer=dt.timedelta(minutes=10))
+        # Remove any spikes where data is larger than some extreme value
+        buffer = 10 * u.min
+        threshold = 5000 * u.nT
+
+        spike_times = np.sort(data["UTC"][data["|B|"] > threshold])
+
+        start = np.searchsorted(spike_times, data["UTC"] - buffer / 2, side="left")
+        stop = np.searchsorted(spike_times, data["UTC"] + buffer / 2, side="right")
+        mask = stop > start
+
+        data["|B|"][mask] = np.nan * u.nT
+
+        data_df = filter_messenger_mag(
+            pl.from_pandas(data.to_pandas()), buffer=dt.timedelta(minutes=10)
+        )
 
         data = QTable.from_pandas(data_df.to_pandas())
 
@@ -82,6 +97,9 @@ def main():
         )
 
         with spice_client.KernelPool():
+
+            data = hanneson2020(data)
+
             create_plot(data, icmes, i)
 
         input("Press ENTER to continue")
@@ -146,8 +164,13 @@ def create_plot(data: QTable, icmes: QTable, orbit_index: int) -> None:
             ax.plot(panel_elapsed, panel_data["|B|"], color="black", lw=0.2, zorder=5)
         else:
             ax.text(
-                0.5, 0.5, "No data",
-                color="grey", fontsize=10, ha="center", va="center",
+                0.5,
+                0.5,
+                "No data",
+                color="grey",
+                fontsize=10,
+                ha="center",
+                va="center",
                 transform=ax.transAxes,
             )
 
@@ -166,13 +189,16 @@ def create_plot(data: QTable, icmes: QTable, orbit_index: int) -> None:
             ax.axvspan(x0, x1, color="indianred", alpha=0.4)
 
         ax.set_xlim(0, panel_days)
-        ax.set_ylim(1, 100)
+        ax.set_ylim(1, 15)
+
         # ax.set_yscale("log")
 
         if ax == axes[-1]:
             ax.set_xlabel("Days")
 
         ax.xaxis.set_major_locator(MultipleLocator(3))
+        ax.yaxis.set_major_locator(MultipleLocator(5))
+        ax.yaxis.set_minor_locator(MultipleLocator(1))
 
         if ax != axes[0]:
             ax.tick_params(axis="x", top=True, direction="inout", length=10)
@@ -252,7 +278,7 @@ def create_plot(data: QTable, icmes: QTable, orbit_index: int) -> None:
 
     # fig.suptitle("MESSENGER MAG (Cruise)")
     fig.subplots_adjust(right=0.99, top=0.92, hspace=0)
-    fig.supylabel("|B| [nT]")
+    fig.supylabel(r"|B| [nT] / $\frac{R_H}{\rm [au]}^{-1.47}$")
 
     plt.savefig(Path(__file__).parents[2] / "figures" / "sw-fig.pdf", format="pdf")
 
